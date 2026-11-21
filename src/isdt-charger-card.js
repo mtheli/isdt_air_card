@@ -8,6 +8,7 @@
  */
 
 import { t } from './translations.js';
+import { esc, formatNumber, editorHass } from './format.js';
 
 export { CARD_VERSION } from "./version.js";
 
@@ -42,7 +43,16 @@ export class ISDTChargerCard extends HTMLElement {
   }
 
   static getConfigForm() {
+    // The editor gets no hass here: read the user's language from the
+    // Home Assistant root element so the labels follow it.
+    const labels = {
+      title: "config_title",
+      show_model: "config_show_model",
+      show_header: "config_show_header",
+    };
     return {
+      computeLabel: (schema) =>
+        labels[schema.name] ? t(editorHass(), labels[schema.name]) : undefined,
       schema: [
         {
           name: "device_id",
@@ -59,18 +69,15 @@ export class ISDTChargerCard extends HTMLElement {
         },
         {
           name: "title",
-          label: t(null, "config_title"),
           selector: { text: {} },
         },
         {
           name: "show_model",
-          label: t(null, "config_show_model"),
           selector: { boolean: {} },
           default: true,
         },
         {
           name: "show_header",
-          label: t(null, "config_show_header"),
           selector: { boolean: {} },
         },
       ],
@@ -324,6 +331,8 @@ export class ISDTChargerCard extends HTMLElement {
 
   _t(key) { return t(this._hass, key); }
 
+  _fmt(value, digits) { return formatNumber(this._hass, value, digits); }
+
   /* ── Entity state helpers ───────────────────────────── */
 
   _st(eid, fb) {
@@ -340,9 +349,9 @@ export class ISDTChargerCard extends HTMLElement {
   /* Session text "555 mAh / 0.81 Wh". Chargers without an energy counter
      (NP2 Air, LP2 Air) have no energy_done entity: show mAh only. */
   _sessionText(e) {
-    const mah = `${this._num(e?.capacity_done, 0).toFixed(0)} mAh`;
+    const mah = `${this._fmt(this._num(e?.capacity_done, 0), 0)} mAh`;
     if (!e?.energy_done) return mah;
-    return `${mah} / ${this._num(e.energy_done, 0).toFixed(2)} Wh`;
+    return `${mah} / ${this._fmt(this._num(e.energy_done, 0), 2)} Wh`;
   }
 
   /* ── Render ─────────────────────────────────────────── */
@@ -516,24 +525,24 @@ export class ISDTChargerCard extends HTMLElement {
     for (const c of populatedCells) {
       const driftClass = drift.has(c.index) ? " drift" : "";
       const irHTML = c.ir != null
-        ? `<div class="cell-ir">${c.ir.toFixed(1)}<small> mΩ</small></div>`
+        ? `<div class="cell-ir">${this._fmt(c.ir, 1)}<small> mΩ</small></div>`
         : "";
       cellChipsHTML += `
         <div class="cell-cell${driftClass}" data-entity="${c.entityId}">
-          <div class="cell-v">${c.voltage.toFixed(2)}<small>V</small></div>
+          <div class="cell-v">${this._fmt(c.voltage, 2)}<small>V</small></div>
           ${irHTML}
           <span class="cell-no">${c.index + 1}</span>
         </div>`;
     }
 
     // Pack-info column
-    const statusLabel = this._t("status_" + status);
+    const statusLabel = esc(this._t("status_" + status));
     const btypeText = btype && btype !== "unavailable" && btype !== "–" ? btype : "";
     const sCount = populatedCells.length;
     const btypePill = btypeText && sCount > 0
-      ? `<span class="btype-label">${btypeText} · ${sCount}S</span>`
+      ? `<span class="btype-label">${esc(btypeText)} · ${sCount}S</span>`
       : btypeText
-        ? `<span class="btype-label">${btypeText}</span>`
+        ? `<span class="btype-label">${esc(btypeText)}</span>`
         : "";
 
     const accent = color ? color.fill : null;
@@ -552,7 +561,7 @@ export class ISDTChargerCard extends HTMLElement {
     } else {
       info = `
         <div class="pack-info">
-          <span class="status-badge ${status}" data-entity="${e?.status || ""}" ${badgeStyle}>${statusLabel}</span>
+          <span class="status-badge ${esc(status)}" data-entity="${e?.status || ""}" ${badgeStyle}>${statusLabel}</span>
           <div class="pack-pct" data-entity="${e?.capacity || ""}">
             <span class="pct-num">${Math.round(pct)}</span><span class="pct-sym">%</span>
             ${isCharging ? `<ha-icon icon="mdi:lightning-bolt" class="pack-bolt" style="color:${accent || 'var(--isdt-charging)'}"></ha-icon>` : ""}
@@ -562,7 +571,7 @@ export class ISDTChargerCard extends HTMLElement {
     }
 
     return `
-      <div class="pack-slot ${status}" data-slot="${slot}">
+      <div class="pack-slot ${esc(status)}" data-slot="${slot}">
         <div class="pack-shell">
           <div class="pack-body" ${bodyStyle ? `style="${bodyStyle}"` : ""}>
             <div class="pack-fill" style="${fillStyle}"></div>
@@ -577,12 +586,12 @@ export class ISDTChargerCard extends HTMLElement {
         </div>
         <div class="pack-stats ${isEmpty ? "hidden" : ""}">
           <div class="slot-vi">
-            <span data-entity="${e?.output_voltage || ""}"><ha-icon icon="mdi:flash"></ha-icon>${vol.toFixed(2)} V</span>
-            <span data-entity="${e?.charging_current || ""}"><ha-icon icon="mdi:current-dc"></ha-icon>${cur.toFixed(3)} A</span>
+            <span data-entity="${e?.output_voltage || ""}"><ha-icon icon="mdi:flash"></ha-icon>${this._fmt(vol, 2)} V</span>
+            <span data-entity="${e?.charging_current || ""}"><ha-icon icon="mdi:current-dc"></ha-icon>${this._fmt(cur, 3)} A</span>
           </div>
           ${status === "charging" || status === "done" ? `
             <div class="slot-session">
-              <span class="time-val" data-entity="${e?.charge_time || ""}" ${isCharging ? `data-since="${since || ""}"` : ""}><ha-icon icon="mdi:timer-outline"></ha-icon>${timeStr}</span>
+              <span class="time-val" data-entity="${e?.charge_time || ""}" ${isCharging ? `data-since="${esc(since)}"` : ""}><ha-icon icon="mdi:timer-outline"></ha-icon>${timeStr}</span>
               <span class="session-energy">${this._sessionText(e)}</span>
             </div>` : ""}
         </div>
@@ -637,11 +646,11 @@ export class ISDTChargerCard extends HTMLElement {
     const iV = this._num(main.input_voltage);
     const iA = this._num(main.input_current);
     const tA = this._num(main.total_charging_current);
-    const iW = (iV * iA).toFixed(1);
-    this._setField(root, "input-v", `${iV.toFixed(1)}<small>V</small>`);
-    this._setField(root, "input-a", `${iA.toFixed(2)}<small>A</small>`);
+    const iW = this._fmt(iV * iA, 1);
+    this._setField(root, "input-v", `${this._fmt(iV, 1)}<small>V</small>`);
+    this._setField(root, "input-a", `${this._fmt(iA, 2)}<small>A</small>`);
     this._setField(root, "input-w", `${iW}<small>W</small>`);
-    this._setField(root, "total-a", `${tA.toFixed(2)}<small>A</small>`);
+    this._setField(root, "total-a", `${this._fmt(tA, 2)}<small>A</small>`);
 
     const connected = this._st(main.connected, "off") === "on";
     const connIcon = root.querySelector(".conn-icon");
@@ -706,11 +715,11 @@ export class ISDTChargerCard extends HTMLElement {
         if (isNaN(v)) return;
         voltages.push(v);
         const vEl = el.querySelector(".cell-v");
-        if (vEl) vEl.innerHTML = `${v.toFixed(2)}<small>V</small>`;
+        if (vEl) vEl.innerHTML = `${this._fmt(v, 2)}<small>V</small>`;
         const irAttr = st?.attributes?.ir_mohm;
         const irEl = el.querySelector(".cell-ir");
         if (irEl && typeof irAttr === "number") {
-          irEl.innerHTML = `${irAttr.toFixed(1)}<small> mΩ</small>`;
+          irEl.innerHTML = `${this._fmt(irAttr, 1)}<small> mΩ</small>`;
         }
       });
       // Refresh drift highlighting against the new median.
@@ -728,7 +737,7 @@ export class ISDTChargerCard extends HTMLElement {
       // V/A row + session energy
       const vi = slotEl.querySelectorAll(".slot-vi:not(.sub) span");
       if (vi.length >= 2) {
-        for (const [i, text] of [[0, `${vol.toFixed(2)} V`], [1, `${cur.toFixed(3)} A`]]) {
+        for (const [i, text] of [[0, `${this._fmt(vol, 2)} V`], [1, `${this._fmt(cur, 3)} A`]]) {
           const icon = vi[i].querySelector("ha-icon");
           vi[i].textContent = "";
           if (icon) vi[i].appendChild(icon);
@@ -749,12 +758,12 @@ export class ISDTChargerCard extends HTMLElement {
     const iV = this._num(main.input_voltage);
     const iA = this._num(main.input_current);
     const tA = this._num(main.total_charging_current);
-    const iW = (iV * iA).toFixed(1);
+    const iW = this._fmt(iV * iA, 1);
 
-    this._setField(root, "input-v", `${iV.toFixed(1)}<small>V</small>`);
-    this._setField(root, "input-a", `${iA.toFixed(2)}<small>A</small>`);
+    this._setField(root, "input-v", `${this._fmt(iV, 1)}<small>V</small>`);
+    this._setField(root, "input-a", `${this._fmt(iA, 2)}<small>A</small>`);
     this._setField(root, "input-w", `${iW}<small>W</small>`);
-    this._setField(root, "total-a", `${tA.toFixed(2)}<small>A</small>`);
+    this._setField(root, "total-a", `${this._fmt(tA, 2)}<small>A</small>`);
 
     // Update connection icon
     const connected = this._st(main.connected, "off") === "on";
@@ -818,7 +827,7 @@ export class ISDTChargerCard extends HTMLElement {
       // Update V/A row (preserve leading <ha-icon> inside each span)
       const vi = slotEl.querySelectorAll(".slot-vi:not(.sub) span");
       if (vi.length >= 2) {
-        for (const [i, text] of [[0, `${vol.toFixed(2)} V`], [1, `${cur.toFixed(3)} A`]]) {
+        for (const [i, text] of [[0, `${this._fmt(vol, 2)} V`], [1, `${this._fmt(cur, 3)} A`]]) {
           const icon = vi[i].querySelector("ha-icon");
           vi[i].textContent = "";
           if (icon) vi[i].appendChild(icon);
@@ -936,9 +945,9 @@ export class ISDTChargerCard extends HTMLElement {
         <div class="header-top">
           <div class="header-title">
             ${customTitle
-              ? `<span class="title-text">${customTitle}</span>`
+              ? `<span class="title-text">${esc(customTitle)}</span>`
               : `<span class="isdt-logo">ISDT</span>`}
-            ${showModel && model ? `<span class="model-name">${model}</span>` : ""}
+            ${showModel && model ? `<span class="model-name">${esc(model)}</span>` : ""}
           </div>
           <div class="header-icons">
             <svg class="conn-icon ${connected ? "" : "disconnected"}" viewBox="0 0 24 24" fill="currentColor" stroke="none"
@@ -950,7 +959,7 @@ export class ISDTChargerCard extends HTMLElement {
               <button class="sound-btn ${soundState !== "mute" ? "on" : ""}"
                       data-beep="${main.beep || ""}"
                       data-volume="${main.volume || ""}"
-                      title="${this._t("sound_" + soundState)}">
+                      title="${esc(this._t("sound_" + soundState))}">
                 <ha-icon class="sound-btn-icon" icon="${soundIcon}"></ha-icon>
               </button>
               <div class="sound-popover">${popoverOpts}</div>
@@ -969,7 +978,7 @@ export class ISDTChargerCard extends HTMLElement {
               <circle class="fg-ring" cx="42" cy="42" r="${R}" stroke-dasharray="${C}" stroke-dashoffset="${dashOffset}"/>
             </svg>
             <div class="gauge-center">
-              <span class="gauge-watts" data-field="total-w">${totalW.toFixed(0)}<small>W</small></span>
+              <span class="gauge-watts" data-field="total-w">${this._fmt(totalW, 0)}<small>W</small></span>
               ${totalMax ? `<span class="gauge-unit">${this._t("gauge_of")} ${totalMax}W</span>` : ""}
             </div>
           </div>
@@ -980,7 +989,7 @@ export class ISDTChargerCard extends HTMLElement {
             </div>
             <div class="power-row">
               <span class="lbl">${this._t("load")}</span>
-              <span class="val" data-field="load-pct">${totalMax ? `${pct.toFixed(0)} %` : "–"}</span>
+              <span class="val" data-field="load-pct">${totalMax ? `${this._fmt(pct, 0)} %` : "–"}</span>
             </div>
             <div class="power-bar"><div class="power-bar-fill" data-field="load-bar" style="width:${pct}%"></div></div>
           </div>
@@ -1022,14 +1031,14 @@ export class ISDTChargerCard extends HTMLElement {
         <div class="port-head">
           <div class="port-num">
             <ha-icon class="port-icon" icon="${iconName}"></ha-icon>
-            <span>${port?.label || ""}</span>
+            <span>${esc(port?.label)}</span>
           </div>
           ${badgeHTML}
         </div>
-        <div class="port-watts" data-entity="${port?.power || ""}">${w.toFixed(1)}<small>W</small></div>
+        <div class="port-watts" data-entity="${port?.power || ""}">${this._fmt(w, 1)}<small>W</small></div>
         <div class="port-vi">
-          <span data-entity="${port?.voltage || ""}">${v.toFixed(2)} V</span>
-          <span data-entity="${port?.current || ""}">${a.toFixed(2)} A</span>
+          <span data-entity="${port?.voltage || ""}">${this._fmt(v, 2)} V</span>
+          <span data-entity="${port?.current || ""}">${this._fmt(a, 2)} A</span>
         </div>
         <div class="port-bar"><div class="port-bar-fill" style="width:${barPct}%"></div></div>
       </div>`;
@@ -1047,8 +1056,8 @@ export class ISDTChargerCard extends HTMLElement {
     const R = 36;
     const C = 2 * Math.PI * R;
 
-    this._setField(root, "total-w", `${totalW.toFixed(0)}<small>W</small>`);
-    this._setField(root, "load-pct", totalMax ? `${pct.toFixed(0)} %` : "–");
+    this._setField(root, "total-w", `${this._fmt(totalW, 0)}<small>W</small>`);
+    this._setField(root, "load-pct", totalMax ? `${this._fmt(pct, 0)} %` : "–");
     const loadBar = root.querySelector('[data-field="load-bar"]');
     if (loadBar) loadBar.style.width = `${pct}%`;
     const fg = root.querySelector(".fg-ring");
@@ -1094,11 +1103,11 @@ export class ISDTChargerCard extends HTMLElement {
       const a = this._num(port?.current, 0);
 
       const wEl = portEl.querySelector(".port-watts");
-      if (wEl) wEl.innerHTML = `${w.toFixed(1)}<small>W</small>`;
+      if (wEl) wEl.innerHTML = `${this._fmt(w, 1)}<small>W</small>`;
       const viSpans = portEl.querySelectorAll(".port-vi span");
       if (viSpans.length >= 2) {
-        viSpans[0].textContent = `${v.toFixed(2)} V`;
-        viSpans[1].textContent = `${a.toFixed(2)} A`;
+        viSpans[0].textContent = `${this._fmt(v, 2)} V`;
+        viSpans[1].textContent = `${this._fmt(a, 2)} A`;
       }
 
       // Protocol badge only exists for USB-C ports (see _portHTML).
@@ -1135,7 +1144,7 @@ export class ISDTChargerCard extends HTMLElement {
     const iV = this._num(main.input_voltage);
     const iA = this._num(main.input_current);
     const tA = this._num(main.total_charging_current);
-    const iW = (iV * iA).toFixed(1);
+    const iW = this._fmt(iV * iA, 1);
     const beep = this._st(main.beep, "off") === "on";
     const connected = this._st(main.connected, "off") === "on";
 
@@ -1144,9 +1153,9 @@ export class ISDTChargerCard extends HTMLElement {
         <div class="header-top">
           <div class="header-title">
             ${customTitle
-              ? `<span class="title-text">${customTitle}</span>`
+              ? `<span class="title-text">${esc(customTitle)}</span>`
               : `<span class="isdt-logo">ISDT</span>`}
-            ${showModel && model ? `<span class="model-name">${model}</span>` : ""}
+            ${showModel && model ? `<span class="model-name">${esc(model)}</span>` : ""}
           </div>
           <div class="header-icons">
             <svg class="conn-icon ${connected ? "" : "disconnected"}" viewBox="0 0 24 24" fill="currentColor" stroke="none"
@@ -1165,13 +1174,13 @@ export class ISDTChargerCard extends HTMLElement {
           </div>
         </div>
         <div class="header-stats">
-          <div class="stat"><span class="stat-value" data-field="input-v">${iV.toFixed(1)}<small>V</small></span><span class="stat-label">${this._t("header_input")}</span></div>
+          <div class="stat"><span class="stat-value" data-field="input-v">${this._fmt(iV, 1)}<small>V</small></span><span class="stat-label">${this._t("header_input")}</span></div>
           <div class="stat-div"></div>
-          <div class="stat"><span class="stat-value" data-field="input-a">${iA.toFixed(2)}<small>A</small></span><span class="stat-label">${this._t("header_current")}</span></div>
+          <div class="stat"><span class="stat-value" data-field="input-a">${this._fmt(iA, 2)}<small>A</small></span><span class="stat-label">${this._t("header_current")}</span></div>
           <div class="stat-div"></div>
           <div class="stat"><span class="stat-value" data-field="input-w">${iW}<small>W</small></span><span class="stat-label">${this._t("header_power")}</span></div>
           <div class="stat-div"></div>
-          <div class="stat"><span class="stat-value" data-field="total-a">${tA.toFixed(2)}<small>A</small></span><span class="stat-label">${this._t("header_total_charge")}</span></div>
+          <div class="stat"><span class="stat-value" data-field="total-a">${this._fmt(tA, 2)}<small>A</small></span><span class="stat-label">${this._t("header_total_charge")}</span></div>
         </div>
       </div>`;
   }
@@ -1241,13 +1250,13 @@ export class ISDTChargerCard extends HTMLElement {
         <div class="battery-pct">
           <span class="pct-num" ${pctStyle}>${Math.round(pct)}</span><span class="pct-sym" ${symStyle}>%</span>${isCharging ? `<ha-icon icon="mdi:lightning-bolt" class="charging-bolt" ${boltStyle}></ha-icon>` : ""}
         </div>`;
-      if (btypeLabel) center += `<span class="btype-label" data-entity="${e?.battery_type || ""}">${btypeLabel}</span>`;
+      if (btypeLabel) center += `<span class="btype-label" data-entity="${e?.battery_type || ""}">${esc(btypeLabel)}</span>`;
     }
 
     const badgeStyle = accentColor ? `style="color:${accentColor}"` : "";
 
     return `
-      <div class="battery-slot ${status}" data-slot="${slot}">
+      <div class="battery-slot ${esc(status)}" data-slot="${slot}">
         <div class="battery-shell">
           <div class="battery-body" data-entity="${e?.capacity || ""}" ${bodyStyle ? `style="${bodyStyle}"` : ""}>
             <div class="battery-fill" style="${fillStyle}">
@@ -1256,7 +1265,7 @@ export class ISDTChargerCard extends HTMLElement {
             </div>
             <div class="battery-content">
               <span class="slot-badge">${slot}</span>
-              <span class="status-badge ${status}" data-entity="${e?.status || ""}" ${badgeStyle}>${this._t("status_" + status)}</span>
+              <span class="status-badge ${esc(status)}" data-entity="${e?.status || ""}" ${badgeStyle}>${esc(this._t("status_" + status))}</span>
               ${center}
             </div>
           </div>
@@ -1264,12 +1273,12 @@ export class ISDTChargerCard extends HTMLElement {
         </div>
         <div class="battery-info ${isEmpty ? "hidden" : ""}">
           <div class="slot-vi">
-            <span data-entity="${e?.output_voltage || ""}"><ha-icon icon="mdi:flash"></ha-icon>${vol.toFixed(2)} V</span>
-            <span data-entity="${e?.charging_current || ""}"><ha-icon icon="mdi:current-dc"></ha-icon>${cur.toFixed(3)} A</span>
+            <span data-entity="${e?.output_voltage || ""}"><ha-icon icon="mdi:flash"></ha-icon>${this._fmt(vol, 2)} V</span>
+            <span data-entity="${e?.charging_current || ""}"><ha-icon icon="mdi:current-dc"></ha-icon>${this._fmt(cur, 3)} A</span>
           </div>
           ${isActive ? `
             <div class="slot-session">
-              <span class="time-val" data-entity="${e?.charge_time || ""}" ${isCharging ? `data-since="${since || ""}"` : ""}><ha-icon icon="mdi:timer-outline"></ha-icon>${timeStr}</span>
+              <span class="time-val" data-entity="${e?.charge_time || ""}" ${isCharging ? `data-since="${esc(since)}"` : ""}><ha-icon icon="mdi:timer-outline"></ha-icon>${timeStr}</span>
               <span class="session-energy">${this._sessionText(e)}</span>
             </div>` : ""}
         </div>

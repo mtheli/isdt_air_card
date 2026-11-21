@@ -9,6 +9,7 @@
  */
 
 import { t } from "./translations.js";
+import { esc, haLanguage, formatNumber, editorHass } from "./format.js";
 
 export const BATTAIR_TAG = "isdt-battair-card";
 
@@ -20,11 +21,6 @@ const SORTS = ["name", "charge", "last_seen"];
 // in the unit set in Home Assistant, so °F is converted before comparing.
 const TEMP_LOW = 5;
 const TEMP_HIGH = 45;
-
-const esc = (s) =>
-  String(s ?? "").replace(/[&<>"']/g, (c) => ({
-    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
-  })[c]);
 
 const BAD = new Set(["unavailable", "unknown", "", undefined, null]);
 
@@ -52,32 +48,34 @@ export class ISDTBattAirCard extends HTMLElement {
   }
 
   static getConfigForm() {
+    // The editor gets no hass here: read the user's language from the
+    // Home Assistant root element so the labels follow it.
+    const labels = {
+      title: "battair_config_title",
+      sort: "battair_config_sort",
+      hide_unavailable: "battair_config_hide_unavailable",
+      show_cycles: "battair_config_show_cycles",
+    };
+    const h = editorHass();
     return {
+      computeLabel: (schema) =>
+        labels[schema.name] ? t(editorHass(), labels[schema.name]) : undefined,
       schema: [
-        { name: "title", label: t(null, "battair_config_title"), selector: { text: {} } },
+        { name: "title", selector: { text: {} } },
         {
           name: "sort",
-          label: t(null, "battair_config_sort"),
           selector: {
             select: {
               mode: "dropdown",
               options: SORTS.map((value) => ({
                 value,
-                label: t(null, `battair_sort_${value}`),
+                label: t(h, `battair_sort_${value}`),
               })),
             },
           },
         },
-        {
-          name: "hide_unavailable",
-          label: t(null, "battair_config_hide_unavailable"),
-          selector: { boolean: {} },
-        },
-        {
-          name: "show_cycles",
-          label: t(null, "battair_config_show_cycles"),
-          selector: { boolean: {} },
-        },
+        { name: "hide_unavailable", selector: { boolean: {} } },
+        { name: "show_cycles", selector: { boolean: {} } },
       ],
     };
   }
@@ -225,15 +223,12 @@ export class ISDTBattAirCard extends HTMLElement {
   /* ── Formatting ─────────────────────────────────────── */
 
   _lang() {
-    return this._hass?.locale?.language || this._hass?.language || "en";
+    return haLanguage(this._hass);
   }
 
   _fmt(value, digits) {
     if (value == null) return "—";
-    return value.toLocaleString(this._lang(), {
-      minimumFractionDigits: digits,
-      maximumFractionDigits: digits,
-    });
+    return formatNumber(this._hass, value, digits);
   }
 
   _ago(date) {
@@ -267,7 +262,7 @@ export class ISDTBattAirCard extends HTMLElement {
     packs = this._sortPacks(packs);
     this._packCount = packs.length;
 
-    const key = JSON.stringify([this._config, this._lang(), total, packs]);
+    const key = JSON.stringify([this._config, this._lang(), this._hass.locale?.number_format, total, packs]);
     if (key === this._lastKey) return;
     this._lastKey = key;
 
@@ -330,7 +325,7 @@ export class ISDTBattAirCard extends HTMLElement {
     } else {
       const spec = [];
       if (p.cells != null) spec.push(`${p.cells}S`);
-      if (p.capacity != null) spec.push(`${Math.round(p.capacity)} mAh`);
+      if (p.capacity != null) spec.push(`${this._fmt(p.capacity, 0)} mAh`);
       if (p.cell != null) spec.push(`Ø ${this._fmt(p.cell, 2)} V`);
       if (this._config.show_cycles && p.cycles != null) {
         spec.push(`${this._fmt(p.cycles, 0)} ${t(h, p.cycles === 1 ? "battair_cycle" : "battair_cycles")}`);
