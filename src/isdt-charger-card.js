@@ -883,11 +883,14 @@ export class ISDTChargerCard extends HTMLElement {
     return p > 0.05 ? "active" : "off";
   }
 
-  _protoBadge(port) {
+  _protoBadge(port, state) {
     const proto = this._st(port?.protocol, "none");
     if (proto === "pd") return { label: "PD", cls: "pd" };
     if (proto === "fast_charge") return { label: "FAST", cls: "fast" };
-    return { label: "OFF", cls: "off" };
+    // No fast-charge protocol: "OFF" only fits a port that is off. A
+    // port delivering plain 5 V gets no badge, like the USB-A ports.
+    if (state === "off") return { label: "OFF", cls: "off" };
+    return { label: "", cls: "none" };
   }
 
   _adapterHTML() {
@@ -1022,7 +1025,7 @@ export class ISDTChargerCard extends HTMLElement {
     // there's nothing meaningful to show).
     let badgeHTML = "";
     if (kind === "C") {
-      const badge = this._protoBadge(port);
+      const badge = this._protoBadge(port, state);
       badgeHTML = `<span class="proto-badge proto-${badge.cls}" data-entity="${port?.protocol || ""}">${badge.label}</span>`;
     }
 
@@ -1113,7 +1116,7 @@ export class ISDTChargerCard extends HTMLElement {
       // Protocol badge only exists for USB-C ports (see _portHTML).
       const badgeEl = portEl.querySelector(".proto-badge");
       if (badgeEl) {
-        const badge = this._protoBadge(port);
+        const badge = this._protoBadge(port, state);
         badgeEl.className = `proto-badge proto-${badge.cls}`;
         badgeEl.textContent = badge.label;
       }
@@ -1837,6 +1840,7 @@ export class ISDTChargerCard extends HTMLElement {
     .proto-pd   { background: rgba(255,152,0,0.15);  color: #ff9800; }
     .proto-fast { background: rgba(171,71,188,0.15); color: #ab47bc; }
     .proto-off  { background: transparent;           color: var(--disabled-text-color); }
+    .proto-none { display: none; }
 
     .port-watts {
       font-family: ui-monospace, 'Roboto Mono', monospace;
