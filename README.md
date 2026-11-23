@@ -10,9 +10,9 @@ Custom Lovelace card for [ISDT Air BLE](https://github.com/mtheli/isdt_air_ble) 
 >
 > This repository remains the home of the card's source code and issue tracker, but there will be no further standalone releases. Card updates ship with integration releases.
 
-Two layouts, picked automatically from the device model:
+The layout is picked automatically from the device model:
 
-### Charger (C4 Air, A8 Air, K2 Air, Air 8, NP2 Air, …)
+### Charger (C4 Air, A8 Air, NP2 Air, …) and LiPo balance chargers (Air 8, K2 Air, K4)
 
 ![ISDT Charger Layout](images/screenshot.png)
 
