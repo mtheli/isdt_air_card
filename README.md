@@ -18,7 +18,7 @@ The layout is picked automatically from the device model:
 
 ### Adapter (MASS2)
 
-![ISDT Adapter Layout](images/screenshot-mass2.png)
+<a href="images/screenshot-mass2.png"><img src="images/screenshot-mass2.png" alt="ISDT Adapter Layout" width="500"></a>
 
 ### BattAir packs (`custom:isdt-battair-card`, beta)
 
