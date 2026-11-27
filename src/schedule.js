@@ -69,12 +69,18 @@ export function scheduleRowsHTML(tr, s) {
     </div>
     <div class="sched-row${off}">
       <span class="sched-lab">${esc(s.labels.times)}</span>
-      <span class="sched-tl">${esc(s.labels.a)}</span>
-      <input class="sched-time" type="time" data-sched="${s.key}" data-act="start"
-        value="${esc(s.start)}" aria-label="${esc(s.labels.a)}">
-      <span class="sched-tl">${esc(s.labels.b)}</span>
-      <input class="sched-time" type="time" data-sched="${s.key}" data-act="end"
-        value="${esc(s.end)}" aria-label="${esc(s.labels.b)}">
+      <span class="sched-pairs">
+      <span class="sched-pair">
+        <span class="sched-tl">${esc(s.labels.a)}</span>
+        <input class="sched-time" type="time" data-sched="${s.key}" data-act="start"
+          value="${esc(s.start)}" aria-label="${esc(s.labels.a)}">
+      </span>
+      <span class="sched-pair">
+        <span class="sched-tl">${esc(s.labels.b)}</span>
+        <input class="sched-time" type="time" data-sched="${s.key}" data-act="end"
+          value="${esc(s.end)}" aria-label="${esc(s.labels.b)}">
+      </span>
+      </span>
     </div>
     <div class="sched-row${off}">
       <span class="sched-lab">${esc(tr('sched_days'))}</span>
