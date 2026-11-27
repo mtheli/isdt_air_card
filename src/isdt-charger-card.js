@@ -9,6 +9,7 @@
 
 import { t } from './translations.js';
 import { esc, formatNumber, editorHass } from './format.js';
+import { WEEKDAYS, hhmm, inWindow, scheduleRowsHTML } from './schedule.js';
 
 export { CARD_VERSION } from "./version.js";
 
@@ -49,6 +50,7 @@ export class ISDTChargerCard extends HTMLElement {
       title: "config_title",
       show_model: "config_show_model",
       show_header: "config_show_header",
+      show_schedules: "config_show_schedules",
     };
     return {
       computeLabel: (schema) =>
@@ -79,6 +81,11 @@ export class ISDTChargerCard extends HTMLElement {
         {
           name: "show_header",
           selector: { boolean: {} },
+        },
+        {
+          name: "show_schedules",
+          selector: { boolean: {} },
+          default: true,
         },
       ],
     };
@@ -294,6 +301,10 @@ export class ISDTChargerCard extends HTMLElement {
           case "connected":   main.connected   = entityId; break;
           case "beep":        main.beep        = entityId; break;
           case "volume":      main.volume      = entityId; break;
+          case "quiet_hours":       main.quiet_hours       = entityId; break;
+          case "quiet_hours_start": main.quiet_hours_start = entityId; break;
+          case "quiet_hours_end":   main.quiet_hours_end   = entityId; break;
+          case "quiet_hours_days":  main.quiet_hours_days  = entityId; break;
           case "port_status": {
             let n = null;
             // New slug: `..._usb_[ca]<N>_status`
@@ -322,6 +333,12 @@ export class ISDTChargerCard extends HTMLElement {
           case "port_power":    ports[n].power    = entityId; break;
           case "port_protocol": ports[n].protocol = entityId; break;
           case "port_active":   ports[n].active   = entityId; break;
+          case "schedule_state":        ports[n].schedule    = entityId; break;
+          case "scheduled_output":      ports[n].sched_on    = entityId; break;
+          case "scheduled_output_on":   ports[n].sched_start = entityId; break;
+          case "scheduled_output_off":  ports[n].sched_end   = entityId; break;
+          case "scheduled_output_days": ports[n].sched_days  = entityId; break;
+          case "force_on":              ports[n].force_on    = entityId; break;
         }
       }
     }
@@ -425,6 +442,7 @@ export class ISDTChargerCard extends HTMLElement {
       card.innerHTML = this._html();
       root.appendChild(card);
       this._bind(card);
+      if (this._entities.type === "adapter") this._schedUpdate();
     } else {
       this._updateDynamic();
     }
@@ -910,6 +928,7 @@ export class ISDTChargerCard extends HTMLElement {
     h += '<div class="port-grid usb-a">';
     for (let n = 7; n <= 8; n++) h += this._portHTML(n);
     h += "</div>";
+    h += '<div class="sched-pop" role="dialog" hidden></div>';
     h += "</div>";
     return h;
   }
@@ -965,7 +984,10 @@ export class ISDTChargerCard extends HTMLElement {
                       title="${esc(this._t("sound_" + soundState))}">
                 <ha-icon class="sound-btn-icon" icon="${soundIcon}"></ha-icon>
               </button>
-              <div class="sound-popover">${popoverOpts}</div>
+              <div class="sound-popover">
+                <div class="sound-opts">${popoverOpts}</div>
+                <div class="quiet-host"></div>
+              </div>
             </div>
             <svg class="more-info-btn" viewBox="0 0 24 24" fill="currentColor" stroke="none">
               <circle cx="12" cy="5" r="1.5"/>
@@ -1025,16 +1047,20 @@ export class ISDTChargerCard extends HTMLElement {
     // there's nothing meaningful to show).
     let badgeHTML = "";
     if (kind === "C") {
-      const badge = this._protoBadge(port, state);
+      let badge = this._protoBadge(port, state);
+      const sst = this._schedState(port);
+      if ((sst === "waiting" || sst === "forced") && badge.cls === "off") badge = { label: "", cls: "none" };
       badgeHTML = `<span class="proto-badge proto-${badge.cls}" data-entity="${port?.protocol || ""}">${badge.label}</span>`;
     }
 
+    const sched = kind === "C" && this._schedSupported(port);
     return `
-      <div class="port ${state}" data-port="${n}">
+      <div class="port ${state}" data-port="${n}" ${sched ? `data-sched-port="${n}" role="button" tabindex="0" aria-haspopup="dialog"` : ""}>
         <div class="port-head">
           <div class="port-num">
             <ha-icon class="port-icon" icon="${iconName}"></ha-icon>
             <span>${esc(port?.label)}</span>
+            ${sched ? '<span class="sched-icon"></span>' : ""}
           </div>
           ${badgeHTML}
         </div>
@@ -1043,8 +1069,252 @@ export class ISDTChargerCard extends HTMLElement {
           <span data-entity="${port?.voltage || ""}">${this._fmt(v, 2)} V</span>
           <span data-entity="${port?.current || ""}">${this._fmt(a, 2)} A</span>
         </div>
+        ${sched ? '<div class="port-note"></div>' : ""}
         <div class="port-bar"><div class="port-bar-fill" style="width:${barPct}%"></div></div>
       </div>`;
+  }
+
+  /* ── MASS2 schedules (quiet hours + per-port scheduled output) ── */
+
+  _schedShown() {
+    return this._config?.show_schedules !== false;
+  }
+
+  _schedSupported(port) {
+    return this._schedShown() && !!port?.sched_on;
+  }
+
+  /** none | on | waiting | forced, from the device-reported sensor. */
+  _schedState(port) {
+    if (!this._schedSupported(port)) return "none";
+    const s = this._st(port.schedule, "none");
+    return ["on", "waiting", "forced"].includes(s) ? s : "none";
+  }
+
+  _schedOf(key) {
+    const { main, ports } = this._entities;
+    const e = key === "q"
+      ? { sw: main.quiet_hours, start: main.quiet_hours_start, end: main.quiet_hours_end, days: main.quiet_hours_days }
+      : (() => {
+        const p = ports[Number(key.slice(1))] || {};
+        return { sw: p.sched_on, start: p.sched_start, end: p.sched_end, days: p.sched_days, force: p.force_on };
+      })();
+    const daysAttr = this._hass.states[e.days]?.attributes?.days;
+    return {
+      ...e,
+      key,
+      on: this._st(e.sw, "off") === "on",
+      startV: hhmm(this._st(e.start, "")),
+      endV: hhmm(this._st(e.end, "")),
+      daysV: Array.isArray(daysAttr) ? daysAttr : [],
+    };
+  }
+
+  _schedIcon(state) {
+    const icon = { on: "mdi:clock-outline", waiting: "mdi:timer-off-outline", forced: "mdi:hand-back-right-outline" }[state];
+    return icon ? `<ha-icon icon="${icon}"></ha-icon>` : "";
+  }
+
+  _schedChip(state, sc) {
+    const text = {
+      on: this._t("sched_chip_on").replace("{time}", sc.endV),
+      waiting: this._t("sched_chip_waiting").replace("{time}", sc.startV),
+      forced: this._t("sched_chip_forced"),
+      none: this._t("sched_chip_none"),
+    }[state];
+    return `<span class="sched-chip ${state}">${this._schedIcon(state)}${esc(text)}</span>`;
+  }
+
+  /** Port tiles, the open port popup and the quiet hours section. */
+  _schedUpdate() {
+    const root = this.shadowRoot;
+    if (!root || this._entities?.type !== "adapter") return;
+    const { ports } = this._entities;
+    for (let n = 1; n <= 6; n++) {
+      const portEl = root.querySelector(`[data-sched-port="${n}"]`);
+      if (!portEl) continue;
+      const port = ports[n];
+      const st = this._schedState(port);
+      portEl.classList.toggle("sched-waiting", st === "waiting");
+      portEl.classList.toggle("sched-forced", st === "forced");
+      portEl.classList.toggle("sched-open", this._schedPort === n);
+      const iconEl = portEl.querySelector(".sched-icon");
+      if (iconEl) {
+        iconEl.className = `sched-icon ${st}`;
+        iconEl.innerHTML = this._schedIcon(st);
+        iconEl.title = st === "none" ? "" : this._t("sched_state_" + st);
+      }
+      const note = portEl.querySelector(".port-note");
+      if (note) {
+        const sc = st === "waiting" ? this._schedOf("p" + n) : null;
+        note.textContent = st === "waiting"
+          ? this._t("sched_note_waiting").replace("{time}", sc.startV)
+          : st === "forced" ? this._t("sched_note_forced") : "";
+      }
+    }
+    this._renderSchedPop();
+    this._renderQuiet();
+  }
+
+  /** Re-render a popup only while nobody is typing in one of its fields. */
+  _editing(el) {
+    const active = this.shadowRoot?.activeElement;
+    return !!(active && el.contains(active) && active.matches("input[type=time]"));
+  }
+
+  _renderSchedPop() {
+    const root = this.shadowRoot;
+    const pop = root?.querySelector(".sched-pop");
+    if (!pop) return;
+    const n = this._schedPort;
+    const port = n ? this._entities.ports[n] : null;
+    if (!n || !this._schedSupported(port)) {
+      pop.hidden = true;
+      pop.innerHTML = "";
+      this._schedPopHtml = null;
+      return;
+    }
+    if (!pop.hidden && pop.dataset.port === String(n) && this._editing(pop)) return;
+    const st = this._schedState(port);
+    const sc = this._schedOf("p" + n);
+    let action = "";
+    if (st === "waiting" && sc.force) {
+      action = `<button class="sched-btn force" data-sched="p${n}" data-act="force-on">
+          <ha-icon icon="mdi:hand-back-right-outline"></ha-icon>${esc(this._t("sched_force_on"))}</button>
+        <span class="sched-hint">${esc(this._t("sched_force_hint"))}</span>`;
+    } else if (st === "forced" && sc.force) {
+      action = `<button class="sched-btn back" data-sched="p${n}" data-act="force-off">
+          <ha-icon icon="mdi:clock-outline"></ha-icon>${esc(this._t("sched_force_off"))}</button>
+        <span class="sched-hint">${esc(this._t("sched_back_hint"))}</span>`;
+    }
+    const html = `
+      <div class="sched-title">
+        <span class="sched-name">${esc(port.label)} · ${esc(this._t("sched_output"))}</span>
+        ${this._schedChip(st, sc)}
+        <button class="sched-close" data-act="close" title="${esc(this._t("sched_close"))}"
+          aria-label="${esc(this._t("sched_close"))}"><ha-icon icon="mdi:close"></ha-icon></button>
+      </div>
+      ${scheduleRowsHTML((k) => this._t(k), {
+        key: "p" + n, on: sc.on, start: sc.startV, end: sc.endV, days: sc.daysV,
+        labels: { toggle: this._t("sched_toggle"), times: this._t("sched_window"),
+          a: this._t("sched_on_at"), b: this._t("sched_off_at") },
+      })}
+      ${action ? `<div class="sched-actions">${action}</div>` : ""}`;
+    // Only touch the DOM when something changed, so a click is never lost
+    // to a re-render between mousedown and mouseup.
+    if (pop.hidden || pop.dataset.port !== String(n) || this._schedPopHtml !== html) {
+      pop.dataset.port = String(n);
+      pop.innerHTML = html;
+      this._schedPopHtml = html;
+    }
+    pop.hidden = false;
+    this._placeSchedPop(pop, n);
+  }
+
+  _placeSchedPop(pop, n) {
+    const card = this.shadowRoot.querySelector(".adapter-card");
+    const tile = this.shadowRoot.querySelector(`[data-port="${n}"]`);
+    if (!card || !tile) return;
+    const c = card.getBoundingClientRect();
+    const t = tile.getBoundingClientRect();
+    const w = pop.offsetWidth;
+    const centre = t.left - c.left + t.width / 2;
+    const left = Math.max(12, Math.min(c.width - w - 12, centre - w / 2));
+    pop.style.left = `${left}px`;
+    pop.style.top = `${t.bottom - c.top + 10}px`;
+    pop.style.setProperty("--caret", `${centre - left}px`);
+  }
+
+  _renderQuiet() {
+    const host = this.shadowRoot?.querySelector(".quiet-host");
+    if (!host) return;
+    const { main } = this._entities;
+    const btn = this.shadowRoot.querySelector(".sound-btn");
+    if (!this._schedShown() || !main.quiet_hours) {
+      host.innerHTML = "";
+      this._quietHtml = null;
+      btn?.classList.remove("quiet");
+      return;
+    }
+    const sc = this._schedOf("q");
+    const now = sc.on && inWindow(sc.startV, sc.endV, sc.daysV);
+    if (btn) {
+      btn.classList.toggle("quiet", now);
+      const iconEl = btn.querySelector(".sound-btn-icon");
+      if (now && iconEl) iconEl.setAttribute("icon", "mdi:bell-sleep-outline");
+    }
+    if (this._editing(host)) return;
+    const html = `
+      <div class="quiet-sep"></div>
+      <div class="quiet-title"><ha-icon icon="mdi:bell-sleep-outline"></ha-icon>${esc(this._t("quiet_hours"))}
+        ${now ? `<span class="sched-chip forced">${esc(this._t("quiet_now"))}</span>` : ""}</div>
+      ${scheduleRowsHTML((k) => this._t(k), {
+        key: "q", on: sc.on, start: sc.startV, end: sc.endV, days: sc.daysV,
+        labels: { toggle: this._t("quiet_toggle"), times: this._t("quiet_time"),
+          a: this._t("quiet_from"), b: this._t("quiet_to") },
+      })}
+      <span class="sched-hint">${esc(this._t("quiet_hint"))}</span>`;
+    if (host.innerHTML === "" || this._quietHtml !== html) {
+      host.innerHTML = html;
+      this._quietHtml = html;
+    }
+  }
+
+  _bindSchedules(card, soundWrap) {
+    if (this._entities?.type !== "adapter") return;
+    const open = (n) => {
+      this._schedPort = this._schedPort === n ? null : n;
+      this._schedUpdate();
+    };
+    card.querySelectorAll("[data-sched-port]").forEach((el) => {
+      const n = Number(el.dataset.schedPort);
+      el.addEventListener("click", (e) => { e.stopPropagation(); open(n); });
+      el.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(n); }
+      });
+    });
+    // Close the port popup on a click elsewhere in the card.
+    card.addEventListener("click", (e) => {
+      const pop = card.querySelector(".sched-pop");
+      if (this._schedPort && pop && !pop.contains(e.target)) {
+        this._schedPort = null;
+        this._schedUpdate();
+      }
+    });
+    card.addEventListener("click", (e) => {
+      const el = e.target.closest("[data-act]");
+      if (!el || el.matches("input")) return;
+      e.stopPropagation();
+      this._schedAction(el);
+    });
+    card.addEventListener("change", (e) => {
+      const el = e.target.closest("input[data-act]");
+      if (el) this._schedAction(el);
+    });
+  }
+
+  _schedAction(el) {
+    const act = el.dataset.act;
+    if (act === "close") { this._schedPort = null; this._schedUpdate(); return; }
+    const sc = this._schedOf(el.dataset.sched || "");
+    const call = (domain, service, data) => this._hass.callService(domain, service, data);
+    if (act === "toggle" && sc.sw) {
+      call("switch", el.checked ? "turn_on" : "turn_off", { entity_id: sc.sw });
+    } else if ((act === "start" || act === "end") && el.value) {
+      const eid = act === "start" ? sc.start : sc.end;
+      if (eid) call("time", "set_value", { entity_id: eid, time: `${el.value}:00` });
+    } else if (act === "day" && sc.sw) {
+      const day = el.dataset.day;
+      const days = sc.daysV.includes(day) ? sc.daysV.filter((d) => d !== day) : [...sc.daysV, day];
+      if (!days.length) return; // at least one day; a schedule without days runs once only
+      days.sort((a, b) => WEEKDAYS.indexOf(a) - WEEKDAYS.indexOf(b));
+      el.classList.toggle("sel"); // instant feedback until the state arrives
+      call("isdt_air_ble", "set_schedule", { entity_id: sc.sw, days });
+    } else if (act === "force-on" && sc.force) {
+      call("switch", "turn_on", { entity_id: sc.force });
+    } else if (act === "force-off" && sc.force) {
+      call("switch", "turn_off", { entity_id: sc.force });
+    }
   }
 
   _adapterUpdateDynamic() {
@@ -1116,7 +1386,11 @@ export class ISDTChargerCard extends HTMLElement {
       // Protocol badge only exists for USB-C ports (see _portHTML).
       const badgeEl = portEl.querySelector(".proto-badge");
       if (badgeEl) {
-        const badge = this._protoBadge(port, state);
+        // "OFF" would be wrong for a port the schedule holds off (it has a
+        // note instead) and for a forced port (it is on, just unloaded).
+        const sst = this._schedState(port);
+        let badge = this._protoBadge(port, state);
+        if ((sst === "waiting" || sst === "forced") && badge.cls === "off") badge = { label: "", cls: "none" };
         badgeEl.className = `proto-badge proto-${badge.cls}`;
         badgeEl.textContent = badge.label;
       }
@@ -1128,6 +1402,7 @@ export class ISDTChargerCard extends HTMLElement {
       if (barFill) barFill.style.width = `${barPct}%`;
     }
     this._setField(root, "active-count", `${activeCount} / 8`);
+    this._schedUpdate();
   }
 
   _navigateToDevice() {
@@ -1351,9 +1626,13 @@ export class ISDTChargerCard extends HTMLElement {
       });
     });
 
+    this._bindSchedules(card, soundWrap);
+
     card.querySelectorAll("[data-entity]").forEach((el) => {
       if (!el.dataset.entity) return;
       if (el.classList.contains("sound-btn")) return; // handled above
+      // A tap on a port with a schedule opens its popup instead.
+      if (el.closest("[data-sched-port]")) return;
       el.addEventListener("click", (e) => {
         e.stopPropagation();
         const ev = new Event("hass-more-info", { bubbles: true, composed: true });
@@ -1741,7 +2020,7 @@ export class ISDTChargerCard extends HTMLElement {
     .sound-popover {
       position: absolute; top: calc(100% + 6px); right: 0;
       display: none;
-      flex-direction: row; gap: 2px; padding: 4px;
+      flex-direction: column; gap: 2px; padding: 4px;
       background: var(--ha-card-background, var(--card-background-color, #fff));
       border: 1px solid var(--divider-color, #e0e0e0);
       border-radius: 10px;
@@ -1749,6 +2028,122 @@ export class ISDTChargerCard extends HTMLElement {
       z-index: 10;
     }
     .sound-wrap.open .sound-popover { display: flex; }
+    .sound-opts { display: flex; flex-direction: row; gap: 2px; }
+    .sound-btn.quiet { color: #7e57c2; opacity: 0.9; }
+
+    /* ════════ MASS2 schedules ════════ */
+    .adapter-card { position: relative; }
+    .port[data-sched-port]:focus-visible { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: 2px; }
+    .sched-icon { display: inline-flex; }
+    .sched-icon ha-icon { --mdc-icon-size: 14px; }
+    .sched-icon.on { color: var(--secondary-text-color); }
+    .sched-icon.waiting { color: #b7862b; }
+    .sched-icon.forced { color: #7e57c2; }
+    .port-note { font-size: 10.5px; font-weight: 600; min-height: 0; margin-bottom: 6px; }
+    .port-note:empty { display: none; }
+    .port.sched-waiting {
+      opacity: 1;
+      border-style: dashed; border-color: #d9a441;
+      background: rgba(255, 179, 0, 0.12);
+    }
+    .port.sched-waiting .port-watts { color: var(--disabled-text-color, #bdbdbd); }
+    .port.sched-waiting .port-vi { display: none; }
+    .port.sched-waiting .port-note { color: #b7862b; }
+    .port.sched-forced { border-color: #7e57c2; box-shadow: inset 0 0 0 1px #7e57c2; }
+    .port.sched-forced .port-note { color: #7e57c2; }
+    .port.sched-forced.off, .port.sched-forced.idle { opacity: 1; }
+    .port.sched-forced.off .port-vi { display: none; }
+    .port.sched-open { box-shadow: 0 0 0 2px var(--primary-color, #03a9f4); }
+
+    .sched-pop {
+      position: absolute; z-index: 6;
+      width: min(360px, calc(100% - 24px)); box-sizing: border-box;
+      padding: 12px 14px 14px;
+      background: var(--ha-card-background, var(--card-background-color, #fff));
+      border: 1px solid var(--divider-color, #e0e0e0);
+      border-radius: 12px;
+      box-shadow: 0 4px 16px rgba(0,0,0,0.18);
+      display: flex; flex-direction: column; gap: 10px;
+    }
+    .sched-pop[hidden] { display: none; }
+    .sched-pop::before {
+      content: ''; position: absolute; top: -7px; left: var(--caret, 50%);
+      width: 12px; height: 12px;
+      background: var(--ha-card-background, var(--card-background-color, #fff));
+      border-left: 1px solid var(--divider-color, #e0e0e0);
+      border-top: 1px solid var(--divider-color, #e0e0e0);
+      transform: translateX(-50%) rotate(45deg);
+    }
+    .sched-title { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .sched-name { font-weight: 700; font-size: 14px; }
+    .sched-close {
+      margin-left: auto; background: none; border: none; cursor: pointer;
+      color: var(--secondary-text-color); padding: 2px; border-radius: 6px; display: flex;
+    }
+    .sched-close:hover { background: var(--secondary-background-color); }
+    .sched-close ha-icon { --mdc-icon-size: 18px; }
+    .sched-chip {
+      display: inline-flex; align-items: center; gap: 4px;
+      font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 999px;
+    }
+    .sched-chip ha-icon { --mdc-icon-size: 13px; }
+    .sched-chip.on { background: rgba(76,175,80,0.15); color: #2e7d32; }
+    .sched-chip.waiting { background: rgba(255,179,0,0.16); color: #9a6f1f; }
+    .sched-chip.forced { background: rgba(126,87,194,0.15); color: #7e57c2; }
+    .sched-chip.none { background: var(--secondary-background-color); color: var(--secondary-text-color); }
+    .sched-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    .sched-row.sched-disabled { opacity: 0.45; pointer-events: none; }
+    .sched-lab { font-size: 12px; color: var(--secondary-text-color); width: 64px; flex-shrink: 0; }
+    .sched-tl { font-size: 11px; color: var(--secondary-text-color); }
+    .sched-time {
+      font-family: ui-monospace, 'Roboto Mono', monospace; font-size: 13px;
+      font-variant-numeric: tabular-nums;
+      background: var(--secondary-background-color, rgba(0,0,0,0.04));
+      color: var(--primary-text-color);
+      border: 1px solid var(--divider-color, #e0e0e0); border-radius: 8px;
+      padding: 4px 6px; color-scheme: light dark;
+    }
+    .sched-toggle { position: relative; width: 34px; height: 20px; flex-shrink: 0; }
+    .sched-toggle input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+    .sched-toggle span {
+      position: absolute; inset: 0; border-radius: 10px; pointer-events: none;
+      background: var(--disabled-text-color, #bdbdbd); transition: background 0.2s;
+    }
+    .sched-toggle span::after {
+      content: ''; position: absolute; top: 3px; left: 3px;
+      width: 14px; height: 14px; border-radius: 50%; background: #fff;
+      transition: transform 0.2s;
+    }
+    .sched-toggle input:checked + span { background: var(--primary-color, #03a9f4); }
+    .sched-toggle input:checked + span::after { transform: translateX(14px); }
+    .sched-toggle input:focus-visible + span { outline: 2px solid var(--primary-color, #03a9f4); outline-offset: 2px; }
+    .day-chips { display: flex; gap: 4px; flex-wrap: wrap; }
+    .day-chip {
+      width: 30px; height: 30px; border-radius: 50%; cursor: pointer;
+      border: 1px solid var(--divider-color, #e0e0e0);
+      background: var(--secondary-background-color, rgba(0,0,0,0.04));
+      color: var(--secondary-text-color); font-size: 11px; font-weight: 700; padding: 0;
+    }
+    .day-chip.sel { background: var(--primary-color, #03a9f4); border-color: var(--primary-color, #03a9f4); color: #fff; }
+    .sched-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+    .sched-btn {
+      display: inline-flex; align-items: center; gap: 6px; cursor: pointer;
+      border-radius: 8px; padding: 7px 12px; font: inherit; font-size: 12.5px; font-weight: 600;
+    }
+    .sched-btn ha-icon { --mdc-icon-size: 16px; }
+    .sched-btn.force { background: #7e57c2; color: #fff; border: none; }
+    .sched-btn.back {
+      background: var(--secondary-background-color); color: var(--primary-text-color);
+      border: 1px solid var(--divider-color, #e0e0e0);
+    }
+    .sched-hint { font-size: 11px; color: var(--secondary-text-color); line-height: 1.4; }
+    .quiet-host { width: min(320px, 80vw); display: flex; flex-direction: column; gap: 8px; padding: 0 6px; }
+    .quiet-host:empty { display: none; }
+    .quiet-sep { height: 1px; background: var(--divider-color, #e0e0e0); margin: 4px -6px 2px; }
+    .quiet-title { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; }
+    .quiet-title ha-icon { --mdc-icon-size: 16px; color: #7e57c2; }
+    .quiet-host .sched-lab { width: 44px; }
+    .quiet-host .sched-hint { padding-bottom: 6px; }
     .sound-opt {
       background: transparent; border: none; cursor: pointer;
       padding: 6px 8px; border-radius: 6px;

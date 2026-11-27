@@ -37,7 +37,9 @@ A separate card lists every BattAir pack and plugin, one line per pack. Packs wi
 ### Adapter layout (MASS2)
 - **Power gauge ring** showing total W of device maximum, plus active-port count and load %
 - **8-port grid** — 6× USB-C and 2× USB-A tiles, each with watts, V/A, protocol badge (PD/FAST) and load bar
-- **Sound popover** in the header — click the speaker icon to pick Mute / Low / Med / High
+- **Sound popover** in the header — click the speaker icon to pick Mute / Low / Med / High, and set the quiet hours (on/off, from/to, days)
+- **Port schedules** — click a USB-C tile to set its scheduled output: on/off, on and off time, days, and *Turn on now* / *Back to schedule* while the schedule has the port off
+- **Schedule state on the tiles**: clock icon while a schedule runs, dashed yellow border with the next on time while the port waits, purple border while it is forced on
 - **Rename-aware**: port labels follow `name_by_user` when you rename a sub-device in the HA UI ("USB-A1" → "Toothbrush")
 - **Pulse-charging safe**: the tile state follows the integration's phantom-load filter, so actively charging devices (e.g. a NiMH charger on USB-C) don't flip between active/off
 
@@ -78,6 +80,7 @@ The card uses HA's native device picker — just select your ISDT charger from t
 | `device_id` | *(required)* | ISDT Air BLE device ID |
 | `title` | device name | Override the card title |
 | `show_header` | `true` | Show header with input stats |
+| `show_schedules` | `true` | MASS2: show the quiet hours and port schedule controls and states |
 
 ## Status Colors
 
