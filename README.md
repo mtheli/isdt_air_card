@@ -20,6 +20,12 @@ The layout is picked automatically from the device model:
 
 <a href="images/screenshot-mass2.png"><img src="images/screenshot-mass2.png" alt="ISDT Adapter Layout" width="500"></a>
 
+Port schedule (click a USB-C tile) and quiet hours (speaker icon in the header):
+
+| Port schedule | Quiet hours |
+| :---: | :---: |
+| <a href="images/screenshot-mass2-schedule.png"><img src="images/screenshot-mass2-schedule.png" alt="Port schedule popup" width="414"></a> | <a href="images/screenshot-mass2-quiet-hours.png"><img src="images/screenshot-mass2-quiet-hours.png" alt="Quiet hours in the sound popover" width="414"></a> |
+
 ### BattAir packs (`custom:isdt-battair-card`, beta)
 
 A separate card lists every BattAir pack and plugin, one line per pack. Packs with a problem move to the top with the problem in red, other states show as icons. No device selection: the card finds all packs by itself.
