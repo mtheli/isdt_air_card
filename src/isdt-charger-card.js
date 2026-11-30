@@ -2385,6 +2385,10 @@ export class ISDTChargerCard extends HTMLElement {
       align-items: center; justify-content: center;
       gap: 4px; text-align: center;
     }
+    /* In the pack tile the badge sits in the info column above the
+       percentage. Absolute top-right overlapped the number whenever the
+       column was not taller than the badge plus the number (no cells). */
+    .pack-info .status-badge { position: static; }
     .pack-pct {
       display: flex; align-items: baseline; line-height: 1;
       font-variant-numeric: tabular-nums;
