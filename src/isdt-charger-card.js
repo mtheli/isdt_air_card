@@ -2347,6 +2347,7 @@ export class ISDTChargerCard extends HTMLElement {
     .cell-cell {
       /* Theme-aware: a fixed white chip put the light dark-theme text on
          a light background. */
+      background: var(--card-background-color, #fff);
       background: color-mix(in srgb, var(--card-background-color, #fff) 70%, transparent);
       border: 1px solid var(--divider-color, rgba(0,0,0,0.07));
       border-radius: 6px;
