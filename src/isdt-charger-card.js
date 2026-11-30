@@ -2345,8 +2345,10 @@ export class ISDTChargerCard extends HTMLElement {
 
     .cells-grid { display: grid; gap: 4px; }
     .cell-cell {
-      background: rgba(255,255,255,0.7);
-      border: 1px solid rgba(0,0,0,0.07);
+      /* Theme-aware: a fixed white chip put the light dark-theme text on
+         a light background. */
+      background: color-mix(in srgb, var(--card-background-color, #fff) 70%, transparent);
+      border: 1px solid var(--divider-color, rgba(0,0,0,0.07));
       border-radius: 6px;
       padding: 16px 4px;
       text-align: center;
@@ -2388,7 +2390,7 @@ export class ISDTChargerCard extends HTMLElement {
     /* In the pack tile the badge sits in the info column above the
        percentage. Absolute top-right overlapped the number whenever the
        column was not taller than the badge plus the number (no cells). */
-    .pack-info .status-badge { position: static; }
+    .pack-info .status-badge { position: static; white-space: nowrap; }
     .pack-pct {
       display: flex; align-items: baseline; line-height: 1;
       font-variant-numeric: tabular-nums;
